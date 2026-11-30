@@ -1,10 +1,12 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -14,6 +16,7 @@ import (
 	"github.com/momaek/patato/server/internal/apierr"
 	"github.com/momaek/patato/server/internal/billing"
 	"github.com/momaek/patato/server/internal/change"
+	"github.com/momaek/patato/server/internal/relay"
 	"github.com/momaek/patato/server/internal/store"
 	"github.com/momaek/patato/server/internal/store/db"
 )
@@ -366,9 +369,30 @@ type planView struct {
 	RuleProfile    *string          `json:"rule_profile"`
 	UserCount      int64            `json:"user_count"`
 	NodeCount      int64            `json:"node_count"`
-	Nodes          []ref            `json:"nodes,omitempty"`
+	Nodes          []planNodeView   `json:"nodes,omitempty"`
 	Version        int64            `json:"version"`
 	UpdatedAt      time.Time        `json:"updated_at"`
+}
+
+// planNodeView 是套餐挂的一个节点和这个套餐下发它的哪些入口。AllEntries 为 true 时下发全部入口
+// （以后新加的也下发）；否则只下发 Entries 里选定的，Entries 为空表示选定的都已删除、订阅里没有这个节点。
+type planNodeView struct {
+	ref
+	AllEntries bool            `json:"all_entries"`
+	Entries    []planEntryView `json:"entries"`
+}
+
+// planEntryView 是订阅里的一个入口；ID 为 0 是节点没有登记入口时的隐含直连入口（节点自己的地址）。
+type planEntryView struct {
+	ID        int64      `json:"id"`
+	Kind      relay.Kind `json:"kind"`
+	Name      string     `json:"name"`
+	Route     *ref       `json:"route"`
+	Host      string     `json:"host"`
+	Port      int        `json:"port"`
+	Enabled   bool       `json:"enabled"`
+	Available bool       `json:"available"`
+	Reason    string     `json:"reason,omitempty"`
 }
 
 func planViewOf(p db.Plan, users, nodes int64) planView {
@@ -416,17 +440,63 @@ func (s *Server) planGet(c *gin.Context) {
 		return
 	}
 	users, _ := s.d.Store.CountUsersInPlan(c, &p.ID)
-	nodes, err := s.d.Store.ListPlanNodes(c, p.ID)
+	rows, err := s.d.Store.ListPlanNodesWithEntries(c, p.ID)
 	if err != nil {
 		fail(c, err)
 		return
 	}
-	v := planViewOf(p, users, int64(len(nodes)))
-	v.Nodes = []ref{}
-	for _, n := range nodes {
-		v.Nodes = append(v.Nodes, ref{ID: n.ID, Code: n.Code, Name: n.Name})
+	v := planViewOf(p, users, int64(len(rows)))
+	if v.Nodes, err = s.planNodes(c, rows); err != nil {
+		fail(c, err)
+		return
 	}
 	ok(c, v)
+}
+
+// planNodes 列出套餐里每个节点下发的入口：选定了入口的只列选中的（含停用的，停用的不下发），
+// 下发全部的列节点全部入口；节点没有登记入口时是隐含的直连入口。
+func (s *Server) planNodes(ctx context.Context, rows []db.ListPlanNodesWithEntriesRow) ([]planNodeView, error) {
+	out := []planNodeView{}
+	if len(rows) == 0 {
+		return out, nil
+	}
+	ids := make([]int64, len(rows))
+	for i, r := range rows {
+		ids[i] = r.Node.ID
+	}
+	entries, err := s.d.Store.ListEntriesOfNodes(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	w, err := relay.Load(ctx, s.d.Store.Queries)
+	if err != nil {
+		return nil, err
+	}
+	grouped := relay.GroupEntries(entries)
+	for _, r := range rows {
+		n := r.Node
+		nv := planNodeView{ref: ref{ID: n.ID, Code: n.Code, Name: n.Name}, AllEntries: r.EntryIds == nil, Entries: []planEntryView{}}
+		es := grouped[n.ID]
+		if len(es) == 0 && r.EntryIds == nil {
+			es = []db.NodeEntry{relay.Implicit(n)}
+		}
+		for _, e := range es {
+			if r.EntryIds != nil && !slices.Contains(r.EntryIds, e.ID) {
+				continue
+			}
+			ep := w.Resolve(n, e)
+			ev := planEntryView{ID: e.ID, Kind: relay.EntryKind(e), Name: ep.Name, Host: ep.Host, Port: ep.Port,
+				Enabled: e.Enabled, Available: ep.Available, Reason: ep.Reason}
+			if e.RouteID != nil {
+				if rt, ok := w.Routes[*e.RouteID]; ok {
+					ev.Route = &ref{ID: rt.ID, Code: rt.Code, Name: rt.Name}
+				}
+			}
+			nv.Entries = append(nv.Entries, ev)
+		}
+		out = append(out, nv)
+	}
+	return out, nil
 }
 
 // ---- 用户 ---------------------------------------------------------------

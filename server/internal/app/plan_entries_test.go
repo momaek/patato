@@ -68,6 +68,17 @@ func TestPlanEntrySelection(t *testing.T) {
 		!strings.Contains(r.raw2(), `"code":"premium","name":"高级","entries":null`) {
 		t.Fatalf("node view plans: %s", r.raw)
 	}
+	// 套餐详情列出每个节点下发的入口：中转只有 A，高级是全部入口
+	r = h.api("GET", "/api/v1/plans/relay", nil)
+	expect(t, r, 200)
+	if !strings.Contains(r.raw2(), `"all_entries":false`) || !strings.Contains(r.raw2(), "a.example.com") || strings.Contains(r.raw2(), "b.example.com") {
+		t.Fatalf("relay plan detail entries: %s", r.raw)
+	}
+	r = h.api("GET", "/api/v1/plans/premium", nil)
+	expect(t, r, 200)
+	if !strings.Contains(r.raw2(), `"all_entries":true`) || !strings.Contains(r.raw2(), "a.example.com") || !strings.Contains(r.raw2(), "b.example.com") {
+		t.Fatalf("premium plan detail entries: %s", r.raw)
+	}
 
 	// 新入口只出现在下发全部入口的套餐里；影响面只算 premium 的 3 人
 	r = h.api("POST", "/api/v1/nodes/la-01/entries", map[string]any{"address": "c.example.com", "port": 41003, "suffix": "C", "dry_run": true})
