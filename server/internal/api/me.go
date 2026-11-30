@@ -134,9 +134,11 @@ func (s *Server) meSubscription(c *gin.Context) {
 	}
 	nodes := []meNode{}
 	if u.PlanID != nil {
-		if rows, err := s.d.Store.ListPlanNodes(c, *u.PlanID); err == nil {
-			for _, n := range rows {
-				if n.State == "pending" {
+		if rows, err := s.d.Store.ListPlanNodesWithEntries(c, *u.PlanID); err == nil {
+			for _, r := range rows {
+				n := r.Node
+				// 套餐选定的入口都已删除时，订阅里没有这个节点，这里也不列
+				if n.State == "pending" || (r.EntryIds != nil && len(r.EntryIds) == 0) {
 					continue
 				}
 				status := "正常"

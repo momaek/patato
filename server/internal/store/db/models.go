@@ -438,8 +438,9 @@ type Plan struct {
 }
 
 type PlanNode struct {
-	PlanID int64
-	NodeID int64
+	PlanID   int64
+	NodeID   int64
+	EntryIds []int64
 }
 
 type PlanRevision struct {

@@ -2,7 +2,7 @@
 import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useQuery } from '@tanstack/vue-query'
-import { api, errorText, fmt, type List, type Node, type NodeEntry, type Plan, type RelayRoute } from '@patato/api'
+import { api, errorText, fmt, type List, type Node, type NodeEntry, type NodePlan, type Plan, type RelayRoute } from '@patato/api'
 import { Alert, Badge, Button, Card, Field, LoadState, Section, StatusDot } from '@patato/ui'
 import ChangeDialog from '../components/ChangeDialog.vue'
 import CliHint from '../components/CliHint.vue'
@@ -31,11 +31,29 @@ const entries = useQuery({
 const routes = useQuery({ queryKey: ['routes'], queryFn: () => api.get<List<RelayRoute>>('/api/v1/routes') })
 const entryForm = ref({ route: '', suffix: '', address: '', port: '' })
 
+// 登记过的入口（隐含的直连入口没有 ID，不能单独选）
+const realEntries = computed(() => (entries.data.value?.items ?? []).filter((e) => !e.implicit))
+const entryName = (id: number) => realEntries.value.find((e) => e.id === id)?.name ?? `入口 ${id}`
+// 套餐下发了哪些入口，给「所属套餐」区块显示
+function planEntriesText(p: NodePlan) {
+  if (p.entries === null) return '全部入口'
+  if (p.entries.length === 0) return '选定的入口都已删除，不下发'
+  return '只下发：' + p.entries.map(entryName).join('、')
+}
+
 // 手动操作都走变更计划：预演 → 执行，敏感时转审批
-const op = ref<{ title: string; description?: string; confirm?: boolean; request: () => ChangeRequest }>()
+const op = ref<{ title: string; description?: string; confirm?: boolean; form?: 'attach' | 'entries'; request: () => ChangeRequest }>()
 const opOpen = ref(false)
 const edit = ref({ name: '', address: '', port: '', serverPort: '', rate: '', tags: '', cost: '' })
 const attachPlan = ref('')
+// 入口选择：all 为全部入口（以后新加的也下发），some 为只下发勾选的
+const pick = ref<{ mode: 'all' | 'some'; ids: number[] }>({ mode: 'all', ids: [] })
+function pickedEntries(): number[] | null {
+  if (pick.value.mode === 'all') return null
+  const ids = pick.value.ids.filter((id) => realEntries.value.some((e) => e.id === id))
+  if (ids.length === 0) throw new Error('至少勾选一个入口；不想让这个套餐看到节点，就从套餐卸载')
+  return ids
+}
 function run(o: NonNullable<typeof op.value>) {
   op.value = o
   opOpen.value = true
@@ -63,8 +81,19 @@ function openEdit() {
 }
 function openAttach() {
   attachPlan.value = unattached.value[0]?.code ?? ''
-  run({ title: '挂到套餐', description: '挂上后，这个套餐的用户订阅里会出现这个节点。影响用户超过阈值时需要审批。',
-    request: () => ({ method: 'post', path: '/api/v1/nodes/{id}:attach', params: { id: n.value!.code }, body: { plan: attachPlan.value } }) })
+  pick.value = { mode: 'all', ids: realEntries.value.map((e) => e.id) }
+  run({ title: '挂到套餐', form: 'attach', description: '挂上后，这个套餐的用户订阅里会出现这个节点。影响用户超过阈值时需要审批。',
+    request: () => {
+      const body: Record<string, unknown> = { plan: attachPlan.value }
+      const ids = pickedEntries()
+      if (ids) body.entries = ids
+      return { method: 'post', path: '/api/v1/nodes/{id}:attach', params: { id: n.value!.code }, body }
+    } })
+}
+function openPlanEntries(p: NodePlan) {
+  pick.value = p.entries === null ? { mode: 'all', ids: realEntries.value.map((e) => e.id) } : { mode: 'some', ids: [...p.entries] }
+  run({ title: `「${p.name}」下发的入口`, form: 'entries', description: '只影响这个套餐的用户；去掉的入口在客户端刷新订阅前仍可连接。',
+    request: () => ({ method: 'post', path: '/api/v1/nodes/{id}:set-entries', params: { id: n.value!.code }, body: { plan: p.code, entries: pickedEntries() } }) })
 }
 const detach = (plan: string, name: string) =>
   run({ title: `从「${name}」卸载`, confirm: true, request: () => ({ method: 'post', path: '/api/v1/nodes/{id}:detach', params: { id: n.value!.code }, body: { plan } }) })
@@ -172,12 +201,16 @@ function done(p: { status: string; kind: string }) {
 
           <Section title="所属套餐">
             <template #action><Button size="sm" :disabled="unattached.length === 0" @click="openAttach">挂到套餐</Button></template>
-            <Card class="flex flex-wrap gap-2 p-4">
-              <span v-for="p in n.plans" :key="p.id" class="inline-flex items-center gap-1">
+            <Card class="divide-y divide-line">
+              <div v-for="p in n.plans" :key="p.id" class="flex flex-wrap items-center gap-2 p-4">
                 <Badge tone="accent">{{ p.name }}</Badge>
-                <button type="button" class="rounded px-1 text-[13px] text-muted hover:bg-bg" :aria-label="`从${p.name}卸载`" @click="detach(p.code, p.name)">卸载</button>
-              </span>
-              <span v-if="n.plans.length === 0" class="text-muted">没有挂到任何套餐，用户看不到这个节点。</span>
+                <span class="text-[13px]" :class="p.entries !== null && p.entries.length === 0 ? 'text-bad' : 'text-muted'">{{ planEntriesText(p) }}</span>
+                <span class="ml-auto flex items-center gap-3 text-[13px]">
+                  <button v-if="realEntries.length" type="button" class="text-accent hover:text-accent-strong" :aria-label="`修改${p.name}下发的入口`" @click="openPlanEntries(p)">选入口</button>
+                  <button type="button" class="text-muted hover:text-ink" :aria-label="`从${p.name}卸载`" @click="detach(p.code, p.name)">卸载</button>
+                </span>
+              </div>
+              <p v-if="n.plans.length === 0" class="p-4 text-muted">没有挂到任何套餐，用户看不到这个节点。</p>
             </Card>
           </Section>
 
@@ -248,10 +281,27 @@ function done(p: { status: string; kind: string }) {
             <Field v-model="entryForm.port" label="入口端口" inputmode="numeric" hint="中转入口留空，由服务端分配" />
           </div>
         </template>
-        <label v-else-if="op.title === '挂到套餐'" class="flex flex-col gap-1.5">
-          <span class="font-medium">套餐</span>
-          <select v-model="attachPlan" class="field-input"><option v-for="p in unattached" :key="p.id" :value="p.code">{{ p.name }}（{{ fmt.num(p.user_count) }} 名用户）</option></select>
-        </label>
+        <template v-else-if="op.form">
+          <label v-if="op.form === 'attach'" class="flex flex-col gap-1.5">
+            <span class="font-medium">套餐</span>
+            <select v-model="attachPlan" class="field-input"><option v-for="p in unattached" :key="p.id" :value="p.code">{{ p.name }}（{{ fmt.num(p.user_count) }} 名用户）</option></select>
+          </label>
+          <fieldset v-if="realEntries.length" class="flex flex-col gap-2">
+            <legend class="mb-1.5 font-medium">下发的入口</legend>
+            <label class="flex items-center gap-2"><input v-model="pick.mode" type="radio" value="all" class="accent-accent" />全部入口<span class="text-[13px] text-muted">以后新加的入口也下发</span></label>
+            <label class="flex items-center gap-2"><input v-model="pick.mode" type="radio" value="some" class="accent-accent" />只下发选中的<span class="text-[13px] text-muted">以后新加的入口不会自动下发</span></label>
+            <div v-if="pick.mode === 'some'" class="ml-6 flex flex-col gap-1.5">
+              <label v-for="e in realEntries" :key="e.id" class="flex items-center gap-2">
+                <input v-model="pick.ids" type="checkbox" :value="e.id" class="accent-accent" />
+                <span>{{ e.name }}</span>
+                <Badge>{{ entryKinds[e.kind] }}</Badge>
+                <span v-if="!e.enabled" class="text-[13px] text-muted">（已停用）</span>
+                <span class="ml-auto font-mono text-[13px] text-muted">{{ e.host }}:{{ e.port }}</span>
+              </label>
+            </div>
+          </fieldset>
+          <p v-else class="text-[13px] text-muted">节点还没有登记入口，订阅里用节点自己的地址；加入口后可以按套餐选择。</p>
+        </template>
       </ChangeDialog>
     </template>
   </LoadState>

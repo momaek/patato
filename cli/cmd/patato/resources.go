@@ -30,6 +30,8 @@ func (a *app) node(args []string) error {
 		return a.nodeUpdate(rest)
 	case "attach", "detach":
 		return a.nodeAttach(sub, rest)
+	case "set-entries":
+		return a.nodeSetEntries(rest)
 	case "rotate-key":
 		return a.nodeRef(rest, "node rotate-key", "patato node rotate-key <节点>\n\n轮换节点密钥，旧密钥立即失效；之后要用新的安装命令更新机器上的配置。", "POST", epNodeRotate)
 	case "delete", "rm":
@@ -90,7 +92,18 @@ func (a *app) nodeShow(args []string) error {
 	}
 	plans := []string{}
 	for _, p := range n.Plans {
-		plans = append(plans, fmt.Sprintf("%s（%s）", p.Name, p.Code))
+		switch {
+		case p.Entries == nil:
+			plans = append(plans, fmt.Sprintf("%s（%s）", p.Name, p.Code))
+		case len(p.Entries) == 0:
+			plans = append(plans, fmt.Sprintf("%s（%s，选定的入口都已删除，不下发）", p.Name, p.Code))
+		default:
+			ids := make([]string, len(p.Entries))
+			for i, id := range p.Entries {
+				ids[i] = strconv.FormatInt(id, 10)
+			}
+			plans = append(plans, fmt.Sprintf("%s（%s，只下发入口 %s）", p.Name, p.Code, strings.Join(ids, ",")))
+		}
 	}
 	sub := "否（待接入，收到心跳后下发）"
 	if n.InSubscription {
@@ -203,8 +216,17 @@ func (a *app) nodeUpdate(args []string) error {
 }
 
 func (a *app) nodeAttach(verb string, args []string) error {
-	c := newCommand("node "+verb, fmt.Sprintf("patato node %s <节点> --plan <套餐>", verb))
+	help := fmt.Sprintf("patato node %s <节点> --plan <套餐>", verb)
+	if verb == "attach" {
+		help = "patato node attach <节点> --plan <套餐> [--entries <入口ID,...>]\n\n" +
+			"不带 --entries 时套餐下发节点的全部入口（以后新加的也下发）；带上则只下发这些入口。入口 ID 用 patato node entry list <节点> 查看。"
+	}
+	c := newCommand("node "+verb, help)
 	pl := c.fs.String("plan", "", "套餐（ID 或代号）")
+	var entries multi
+	if verb == "attach" {
+		c.fs.Var(&entries, "entries", "只下发这些入口（入口 ID，可重复或用逗号分隔）")
+	}
 	w := c.writeFlags()
 	if err := c.parse(args); err != nil {
 		return err
@@ -216,11 +238,64 @@ func (a *app) nodeAttach(verb string, args []string) error {
 	if *pl == "" {
 		return fmt.Errorf("缺少 --plan\n\n%s", c.usageText())
 	}
+	body := map[string]any{"plan": *pl}
+	if len(entries) > 0 {
+		ids, err := entryIDs(entries)
+		if err != nil {
+			return err
+		}
+		body["entries"] = ids
+	}
 	ep := epNodeAttach
 	if verb == "detach" {
 		ep = epNodeDetach
 	}
-	return a.mutate("POST", client.Path(ep, ref), map[string]any{"plan": *pl}, w)
+	return a.mutate("POST", client.Path(ep, ref), body, w)
+}
+
+// nodeSetEntries 修改套餐下发节点的哪些入口。
+func (a *app) nodeSetEntries(args []string) error {
+	c := newCommand("node set-entries", "patato node set-entries <节点> --plan <套餐> (--entries <入口ID,...> | --all)\n\n"+
+		"--entries 只下发这些入口，以后新加的入口不会自动出现；--all 恢复为下发全部入口。")
+	pl := c.fs.String("plan", "", "套餐（ID 或代号），节点必须已挂在上面")
+	var entries multi
+	c.fs.Var(&entries, "entries", "只下发这些入口（入口 ID，可重复或用逗号分隔）")
+	all := c.fs.Bool("all", false, "下发全部入口")
+	w := c.writeFlags()
+	if err := c.parse(args); err != nil {
+		return err
+	}
+	ref, err := c.arg(0, "节点")
+	if err != nil {
+		return err
+	}
+	if *pl == "" {
+		return fmt.Errorf("缺少 --plan\n\n%s", c.usageText())
+	}
+	if *all == (len(entries) > 0) {
+		return fmt.Errorf("--entries 和 --all 选一个\n\n%s", c.usageText())
+	}
+	body := map[string]any{"plan": *pl, "entries": nil}
+	if !*all {
+		ids, err := entryIDs(entries)
+		if err != nil {
+			return err
+		}
+		body["entries"] = ids
+	}
+	return a.mutate("POST", client.Path(epNodeSetEntries, ref), body, w)
+}
+
+func entryIDs(vs []string) ([]int64, error) {
+	ids := make([]int64, 0, len(vs))
+	for _, v := range vs {
+		id, err := strconv.ParseInt(v, 10, 64)
+		if err != nil {
+			return nil, fmt.Errorf("--entries 要给入口 ID（数字），%q 不是", v)
+		}
+		ids = append(ids, id)
+	}
+	return ids, nil
 }
 
 // nodeRef 是只需要一个对象引用的写命令。

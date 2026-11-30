@@ -208,7 +208,7 @@ func (o *NodeProvision) Apply(ctx context.Context, q *db.Queries, raw json.RawMe
 		return nil, err
 	}
 	for _, pid := range r.PlanIDs {
-		if _, err := q.AttachNode(ctx, db.AttachNodeParams{PlanID: pid, NodeID: n.ID}); err != nil {
+		if _, err := q.AttachNode(ctx, db.AttachNodeParams{PlanID: pid, NodeID: n.ID, EntryIds: nil}); err != nil {
 			return nil, err
 		}
 		if err := q.BumpPlanVersion(ctx, pid); err != nil {
@@ -455,6 +455,8 @@ func (*NodeAttach) Risk() change.Risk { return change.Normal }
 type attachParams struct {
 	Node Ref `json:"node"`
 	Plan Ref `json:"plan"`
+	// Entries 是这个套餐下发的入口 ID；不传表示全部入口（以后新加的也下发）。只用于 attach。
+	Entries *[]int64 `json:"entries,omitempty"`
 }
 
 func (o *NodeAttach) Plan(ctx context.Context, q *db.Queries, raw json.RawMessage) (*change.Draft, error) {
@@ -469,6 +471,15 @@ func (o *NodeAttach) Plan(ctx context.Context, q *db.Queries, raw json.RawMessag
 	pl, err := findPlan(ctx, q, p.Plan)
 	if err != nil {
 		return nil, err
+	}
+	if !o.attach && p.Entries != nil {
+		return nil, apierr.BadRequest("invalid_params", "卸载不接受 entries")
+	}
+	sel := allEntries(n)
+	if p.Entries != nil {
+		if sel, err = resolveEntrySelection(ctx, q, n, *p.Entries); err != nil {
+			return nil, err
+		}
 	}
 	attached, err := q.IsNodeAttached(ctx, db.IsNodeAttachedParams{PlanID: pl.ID, NodeID: n.ID})
 	if err != nil {
@@ -500,6 +511,11 @@ func (o *NodeAttach) Plan(ctx context.Context, q *db.Queries, raw json.RawMessag
 		step = fmt.Sprintf("把 %s 从%s的节点列表移除", n.Name, pl.Name)
 	}
 	steps := []string{step}
+	diff := []change.DiffEntry{{Field: fmt.Sprintf("%s 的节点", pl.Name), Before: before, After: after}}
+	if o.attach {
+		steps = append(steps, "下发入口："+sel.describe())
+		diff = append(diff, change.DiffEntry{Field: fmt.Sprintf("%s 下发的入口", pl.Name), Before: nil, After: sel.names()})
+	}
 	if o.attach && n.State == "pending" {
 		steps = append(steps, fmt.Sprintf("%s 收到首次心跳后，出现在 %d 名用户的订阅里", n.Name, users))
 	} else {
@@ -508,7 +524,7 @@ func (o *NodeAttach) Plan(ctx context.Context, q *db.Queries, raw json.RawMessag
 	return &change.Draft{
 		Summary: summary,
 		Steps:   steps,
-		Diff:    []change.DiffEntry{{Field: fmt.Sprintf("%s 的节点", pl.Name), Before: before, After: after}},
+		Diff:    diff,
 		Impact:  change.Impact{Users: users, Nodes: 1},
 		Targets: []change.Target{nodeTarget(n), planTarget(pl)},
 	}, nil
@@ -528,7 +544,16 @@ func (o *NodeAttach) Apply(ctx context.Context, q *db.Queries, raw json.RawMessa
 		return nil, err
 	}
 	if o.attach {
-		_, err = q.AttachNode(ctx, db.AttachNodeParams{PlanID: pl.ID, NodeID: n.ID})
+		var ids []int64 // nil：全部入口
+		if p.Entries != nil {
+			// 预演之后入口可能被删除：重新校验，不悄悄少下发
+			sel, err := resolveEntrySelection(ctx, q, n, *p.Entries)
+			if err != nil {
+				return nil, err
+			}
+			ids = sel.ids()
+		}
+		_, err = q.AttachNode(ctx, db.AttachNodeParams{PlanID: pl.ID, NodeID: n.ID, EntryIds: ids})
 	} else {
 		_, err = q.DetachNode(ctx, db.DetachNodeParams{PlanID: pl.ID, NodeID: n.ID})
 	}

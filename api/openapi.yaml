@@ -510,7 +510,27 @@ paths:
       requestBody:
         content:
           application/json:
-            schema: {"type": "object", "properties": {"dry_run": {"type": "boolean", "description": "为 true 时只预演，返回变更计划"}, "instruction": {"type": "string", "description": "用户的原始指令，显示在审批卡片上"}, "plan": {"type": "string", "description": "ID 或代号"}}, "required": ["plan"]}
+            schema: {"type": "object", "properties": {"dry_run": {"type": "boolean", "description": "为 true 时只预演，返回变更计划"}, "instruction": {"type": "string", "description": "用户的原始指令，显示在审批卡片上"}, "plan": {"type": "string", "description": "ID 或代号"}, "entries": {"type": "array", "items": {"type": "integer"}, "description": "这个套餐只下发节点的这些入口（入口 ID，至少一个）；不传表示全部入口，以后新加的也下发"}}, "required": ["plan"]}
+      responses:
+        '200': {description: 预演结果或已执行的变更计划, content: {application/json: {schema: {$ref: '#/components/schemas/ChangePlan'}}}}
+        '202': {description: 敏感操作，已生成审批, content: {application/json: {schema: {$ref: '#/components/schemas/ChangePlan'}}}}
+        default: {description: 错误, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+  /api/v1/nodes/{id}:set-entries:
+    post:
+      operationId: post_nodes_id_set_entries
+      summary: "修改套餐下发节点的哪些入口"
+      x-risk: normal
+      x-access: admin
+      x-operation: node.set_entries
+      security: [{token: []}, {operatorSession: []}]
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+        - $ref: '#/components/parameters/XActor'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        content:
+          application/json:
+            schema: {"type": "object", "properties": {"dry_run": {"type": "boolean", "description": "为 true 时只预演，返回变更计划"}, "instruction": {"type": "string", "description": "用户的原始指令，显示在审批卡片上"}, "plan": {"type": "string", "description": "ID 或代号；节点必须已挂在这个套餐上"}, "entries": {"type": ["array", "null"], "items": {"type": "integer"}, "description": "只下发这些入口（入口 ID，至少一个）；null 或不传表示全部入口"}}, "required": ["plan"]}
       responses:
         '200': {description: 预演结果或已执行的变更计划, content: {application/json: {schema: {$ref: '#/components/schemas/ChangePlan'}}}}
         '202': {description: 敏感操作，已生成审批, content: {application/json: {schema: {$ref: '#/components/schemas/ChangePlan'}}}}

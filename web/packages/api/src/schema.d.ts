@@ -501,6 +501,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/nodes/{id}:set-entries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 修改套餐下发节点的哪些入口 */
+        post: operations["post_nodes_id_set_entries"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/nodes/{id}:detach": {
         parameters: {
             query?: never;
@@ -3283,6 +3300,66 @@ export interface operations {
                     instruction?: string;
                     /** @description ID 或代号 */
                     plan: string;
+                    /** @description 这个套餐只下发节点的这些入口（入口 ID，至少一个）；不传表示全部入口，以后新加的也下发 */
+                    entries?: number[];
+                };
+            };
+        };
+        responses: {
+            /** @description 预演结果或已执行的变更计划 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChangePlan"];
+                };
+            };
+            /** @description 敏感操作，已生成审批 */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChangePlan"];
+                };
+            };
+            /** @description 错误 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    post_nodes_id_set_entries: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 调用方自报的身份（例如某个 Agent 会话），只写入审计，不参与权限判断 */
+                "X-Actor"?: components["parameters"]["XActor"];
+                /** @description 同一个 key 重复提交返回首次结果；换了请求内容返回 422 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    /** @description 为 true 时只预演，返回变更计划 */
+                    dry_run?: boolean;
+                    /** @description 用户的原始指令，显示在审批卡片上 */
+                    instruction?: string;
+                    /** @description ID 或代号；节点必须已挂在这个套餐上 */
+                    plan: string;
+                    /** @description 只下发这些入口（入口 ID，至少一个）；null 或不传表示全部入口 */
+                    entries?: number[] | null;
                 };
             };
         };

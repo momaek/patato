@@ -78,9 +78,43 @@ RETURNING id, code, name, last_heartbeat_at;
 SELECT server_port FROM nodes WHERE host = $1;
 
 -- name: ListPlanNodePairs :many
-SELECT pn.plan_id, pn.node_id, p.code AS plan_code, p.name AS plan_name
+SELECT pn.plan_id, pn.node_id, p.code AS plan_code, p.name AS plan_name, pn.entry_ids
 FROM plan_nodes pn JOIN plans p ON p.id = pn.plan_id
 ORDER BY pn.plan_id, pn.node_id;
+
+-- name: ListPlanNodesWithEntries :many
+-- 套餐里的节点和它选定的入口（entry_ids 为 NULL 表示全部入口），给订阅和用户门户用。
+SELECT sqlc.embed(n), pn.entry_ids FROM nodes n JOIN plan_nodes pn ON pn.node_id = n.id
+WHERE pn.plan_id = $1 ORDER BY n.sort, n.id;
+
+-- name: GetPlanNodeEntries :one
+SELECT entry_ids FROM plan_nodes WHERE plan_id = $1 AND node_id = $2;
+
+-- name: SetPlanNodeEntries :execrows
+UPDATE plan_nodes SET entry_ids = sqlc.narg(entry_ids)::bigint[] WHERE plan_id = $1 AND node_id = $2;
+
+-- name: ListPlansSelectingEntry :many
+-- 只下发选定入口、并且选了这个入口的套餐；left_count 是去掉它之后还剩几个。
+SELECT p.id, p.code, p.name, (cardinality(pn.entry_ids) - 1)::integer AS left_count
+FROM plan_nodes pn JOIN plans p ON p.id = pn.plan_id
+WHERE sqlc.arg(entry_id)::bigint = ANY(pn.entry_ids) ORDER BY p.id;
+
+-- name: RemoveEntryFromPlans :many
+UPDATE plan_nodes SET entry_ids = array_remove(entry_ids, sqlc.arg(entry_id)::bigint)
+WHERE sqlc.arg(entry_id)::bigint = ANY(entry_ids)
+RETURNING plan_id;
+
+-- name: CountUsersSeeingNewEntries :one
+-- 节点新加的入口出现在哪些用户的订阅里：只算下发全部入口的套餐，只下发选定入口的套餐看不到新入口。
+SELECT count(DISTINCT u.id) FROM users u
+JOIN plan_nodes pn ON pn.plan_id = u.plan_id
+WHERE pn.node_id = ANY(sqlc.arg(node_ids)::bigint[]) AND pn.entry_ids IS NULL;
+
+-- name: ListPlansWithEntrySelection :many
+-- 节点挂的、只下发选定入口的套餐。
+SELECT p.id, p.code, p.name FROM plan_nodes pn JOIN plans p ON p.id = pn.plan_id
+WHERE pn.node_id = ANY(sqlc.arg(node_ids)::bigint[]) AND pn.entry_ids IS NOT NULL
+GROUP BY p.id ORDER BY p.id;
 
 -- name: ListNodePlans :many
 SELECT p.* FROM plans p JOIN plan_nodes pn ON pn.plan_id = p.id
@@ -91,7 +125,8 @@ SELECT n.* FROM nodes n JOIN plan_nodes pn ON pn.node_id = n.id
 WHERE pn.plan_id = $1 ORDER BY n.sort, n.id;
 
 -- name: AttachNode :execrows
-INSERT INTO plan_nodes (plan_id, node_id) VALUES ($1, $2) ON CONFLICT DO NOTHING;
+-- entry_ids 为 NULL 表示全部入口。
+INSERT INTO plan_nodes (plan_id, node_id, entry_ids) VALUES ($1, $2, sqlc.narg(entry_ids)::bigint[]) ON CONFLICT DO NOTHING;
 
 -- name: DetachNode :execrows
 DELETE FROM plan_nodes WHERE plan_id = $1 AND node_id = $2;
@@ -110,6 +145,8 @@ SELECT u.id, u.uuid,
 FROM users u
 JOIN plans p ON p.id = u.plan_id
 JOIN plan_nodes pn ON pn.plan_id = p.id AND pn.node_id = $1
+-- 选定的入口都被删光（空数组）时，这个套餐等于没挂这个节点
+  AND (pn.entry_ids IS NULL OR cardinality(pn.entry_ids) > 0)
 WHERE NOT u.banned
   AND u.used_up + u.used_down < u.transfer_bytes
   AND (u.expires_at IS NULL OR u.expires_at > now())

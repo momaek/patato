@@ -12,16 +12,18 @@ import (
 )
 
 const attachNode = `-- name: AttachNode :execrows
-INSERT INTO plan_nodes (plan_id, node_id) VALUES ($1, $2) ON CONFLICT DO NOTHING
+INSERT INTO plan_nodes (plan_id, node_id, entry_ids) VALUES ($1, $2, $3::bigint[]) ON CONFLICT DO NOTHING
 `
 
 type AttachNodeParams struct {
-	PlanID int64
-	NodeID int64
+	PlanID   int64
+	NodeID   int64
+	EntryIds []int64
 }
 
+// entry_ids 为 NULL 表示全部入口。
 func (q *Queries) AttachNode(ctx context.Context, arg AttachNodeParams) (int64, error) {
-	result, err := q.db.Exec(ctx, attachNode, arg.PlanID, arg.NodeID)
+	result, err := q.db.Exec(ctx, attachNode, arg.PlanID, arg.NodeID, arg.EntryIds)
 	if err != nil {
 		return 0, err
 	}
@@ -35,6 +37,7 @@ SELECT u.id, u.uuid,
 FROM users u
 JOIN plans p ON p.id = u.plan_id
 JOIN plan_nodes pn ON pn.plan_id = p.id AND pn.node_id = $1
+  AND (pn.entry_ids IS NULL OR cardinality(pn.entry_ids) > 0)
 WHERE NOT u.banned
   AND u.used_up + u.used_down < u.transfer_bytes
   AND (u.expires_at IS NULL OR u.expires_at > now())
@@ -48,6 +51,7 @@ type AvailableUsersForNodeRow struct {
 	DeviceLimit int32
 }
 
+// 选定的入口都被删光（空数组）时，这个套餐等于没挂这个节点
 func (q *Queries) AvailableUsersForNode(ctx context.Context, nodeID int64) ([]AvailableUsersForNodeRow, error) {
 	rows, err := q.db.Query(ctx, availableUsersForNode, nodeID)
 	if err != nil {
@@ -120,6 +124,20 @@ WHERE u.plan_id IN (SELECT plan_id FROM plan_nodes WHERE node_id = $1)
 
 func (q *Queries) CountUsersOfNode(ctx context.Context, nodeID int64) (int64, error) {
 	row := q.db.QueryRow(ctx, countUsersOfNode, nodeID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countUsersSeeingNewEntries = `-- name: CountUsersSeeingNewEntries :one
+SELECT count(DISTINCT u.id) FROM users u
+JOIN plan_nodes pn ON pn.plan_id = u.plan_id
+WHERE pn.node_id = ANY($1::bigint[]) AND pn.entry_ids IS NULL
+`
+
+// 节点新加的入口出现在哪些用户的订阅里：只算下发全部入口的套餐，只下发选定入口的套餐看不到新入口。
+func (q *Queries) CountUsersSeeingNewEntries(ctx context.Context, nodeIds []int64) (int64, error) {
+	row := q.db.QueryRow(ctx, countUsersSeeingNewEntries, nodeIds)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
@@ -504,6 +522,22 @@ func (q *Queries) GetPlanByCode(ctx context.Context, code string) (Plan, error) 
 	return i, err
 }
 
+const getPlanNodeEntries = `-- name: GetPlanNodeEntries :one
+SELECT entry_ids FROM plan_nodes WHERE plan_id = $1 AND node_id = $2
+`
+
+type GetPlanNodeEntriesParams struct {
+	PlanID int64
+	NodeID int64
+}
+
+func (q *Queries) GetPlanNodeEntries(ctx context.Context, arg GetPlanNodeEntriesParams) ([]int64, error) {
+	row := q.db.QueryRow(ctx, getPlanNodeEntries, arg.PlanID, arg.NodeID)
+	var entry_ids []int64
+	err := row.Scan(&entry_ids)
+	return entry_ids, err
+}
+
 const getTemplate = `-- name: GetTemplate :one
 SELECT id, code, name, region, protocol, port_min, port_max, settings, rate, created_at, updated_at, version FROM node_templates WHERE id = $1
 `
@@ -664,7 +698,7 @@ func (q *Queries) ListNodes(ctx context.Context) ([]Node, error) {
 }
 
 const listPlanNodePairs = `-- name: ListPlanNodePairs :many
-SELECT pn.plan_id, pn.node_id, p.code AS plan_code, p.name AS plan_name
+SELECT pn.plan_id, pn.node_id, p.code AS plan_code, p.name AS plan_name, pn.entry_ids
 FROM plan_nodes pn JOIN plans p ON p.id = pn.plan_id
 ORDER BY pn.plan_id, pn.node_id
 `
@@ -674,6 +708,7 @@ type ListPlanNodePairsRow struct {
 	NodeID   int64
 	PlanCode string
 	PlanName string
+	EntryIds []int64
 }
 
 func (q *Queries) ListPlanNodePairs(ctx context.Context) ([]ListPlanNodePairsRow, error) {
@@ -690,6 +725,7 @@ func (q *Queries) ListPlanNodePairs(ctx context.Context) ([]ListPlanNodePairsRow
 			&i.NodeID,
 			&i.PlanCode,
 			&i.PlanName,
+			&i.EntryIds,
 		); err != nil {
 			return nil, err
 		}
@@ -743,6 +779,66 @@ func (q *Queries) ListPlanNodes(ctx context.Context, planID int64) ([]Node, erro
 			&i.Backend,
 			&i.Runtime,
 			&i.MonthlyCost,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPlanNodesWithEntries = `-- name: ListPlanNodesWithEntries :many
+SELECT n.id, n.code, n.name, n.template_id, n.host, n.address, n.region, n.protocol, n.port, n.server_port, n.settings, n.rate, n.state, n.tags, n.sort, n.key_hash, n.key_cipher, n.allow_legacy_token, n.last_heartbeat_at, n.last_push_at, n.load, n.created_at, n.updated_at, n.version, n.backend, n.runtime, n.monthly_cost, pn.entry_ids FROM nodes n JOIN plan_nodes pn ON pn.node_id = n.id
+WHERE pn.plan_id = $1 ORDER BY n.sort, n.id
+`
+
+type ListPlanNodesWithEntriesRow struct {
+	Node     Node
+	EntryIds []int64
+}
+
+// 套餐里的节点和它选定的入口（entry_ids 为 NULL 表示全部入口），给订阅和用户门户用。
+func (q *Queries) ListPlanNodesWithEntries(ctx context.Context, planID int64) ([]ListPlanNodesWithEntriesRow, error) {
+	rows, err := q.db.Query(ctx, listPlanNodesWithEntries, planID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListPlanNodesWithEntriesRow{}
+	for rows.Next() {
+		var i ListPlanNodesWithEntriesRow
+		if err := rows.Scan(
+			&i.Node.ID,
+			&i.Node.Code,
+			&i.Node.Name,
+			&i.Node.TemplateID,
+			&i.Node.Host,
+			&i.Node.Address,
+			&i.Node.Region,
+			&i.Node.Protocol,
+			&i.Node.Port,
+			&i.Node.ServerPort,
+			&i.Node.Settings,
+			&i.Node.Rate,
+			&i.Node.State,
+			&i.Node.Tags,
+			&i.Node.Sort,
+			&i.Node.KeyHash,
+			&i.Node.KeyCipher,
+			&i.Node.AllowLegacyToken,
+			&i.Node.LastHeartbeatAt,
+			&i.Node.LastPushAt,
+			&i.Node.Load,
+			&i.Node.CreatedAt,
+			&i.Node.UpdatedAt,
+			&i.Node.Version,
+			&i.Node.Backend,
+			&i.Node.Runtime,
+			&i.Node.MonthlyCost,
+			&i.EntryIds,
 		); err != nil {
 			return nil, err
 		}
@@ -811,6 +907,78 @@ func (q *Queries) ListPlans(ctx context.Context) ([]ListPlansRow, error) {
 			&i.UserCount,
 			&i.NodeCount,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPlansSelectingEntry = `-- name: ListPlansSelectingEntry :many
+SELECT p.id, p.code, p.name, (cardinality(pn.entry_ids) - 1)::integer AS left_count
+FROM plan_nodes pn JOIN plans p ON p.id = pn.plan_id
+WHERE $1::bigint = ANY(pn.entry_ids) ORDER BY p.id
+`
+
+type ListPlansSelectingEntryRow struct {
+	ID        int64
+	Code      string
+	Name      string
+	LeftCount int32
+}
+
+// 只下发选定入口、并且选了这个入口的套餐；left_count 是去掉它之后还剩几个。
+func (q *Queries) ListPlansSelectingEntry(ctx context.Context, entryID int64) ([]ListPlansSelectingEntryRow, error) {
+	rows, err := q.db.Query(ctx, listPlansSelectingEntry, entryID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListPlansSelectingEntryRow{}
+	for rows.Next() {
+		var i ListPlansSelectingEntryRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Code,
+			&i.Name,
+			&i.LeftCount,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPlansWithEntrySelection = `-- name: ListPlansWithEntrySelection :many
+SELECT p.id, p.code, p.name FROM plan_nodes pn JOIN plans p ON p.id = pn.plan_id
+WHERE pn.node_id = ANY($1::bigint[]) AND pn.entry_ids IS NOT NULL
+GROUP BY p.id ORDER BY p.id
+`
+
+type ListPlansWithEntrySelectionRow struct {
+	ID   int64
+	Code string
+	Name string
+}
+
+// 节点挂的、只下发选定入口的套餐。
+func (q *Queries) ListPlansWithEntrySelection(ctx context.Context, nodeIds []int64) ([]ListPlansWithEntrySelectionRow, error) {
+	rows, err := q.db.Query(ctx, listPlansWithEntrySelection, nodeIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListPlansWithEntrySelectionRow{}
+	for rows.Next() {
+		var i ListPlansWithEntrySelectionRow
+		if err := rows.Scan(&i.ID, &i.Code, &i.Name); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -920,6 +1088,32 @@ func (q *Queries) PlanVersionForUpdate(ctx context.Context, id int64) (int64, er
 	return version, err
 }
 
+const removeEntryFromPlans = `-- name: RemoveEntryFromPlans :many
+UPDATE plan_nodes SET entry_ids = array_remove(entry_ids, $1::bigint)
+WHERE $1::bigint = ANY(entry_ids)
+RETURNING plan_id
+`
+
+func (q *Queries) RemoveEntryFromPlans(ctx context.Context, entryID int64) ([]int64, error) {
+	rows, err := q.db.Query(ctx, removeEntryFromPlans, entryID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []int64{}
+	for rows.Next() {
+		var plan_id int64
+		if err := rows.Scan(&plan_id); err != nil {
+			return nil, err
+		}
+		items = append(items, plan_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const setNodeKey = `-- name: SetNodeKey :exec
 UPDATE nodes SET key_hash = $2, key_cipher = $3, updated_at = now(), version = version + 1
 WHERE id = $1
@@ -948,6 +1142,24 @@ type SetNodeLoadParams struct {
 func (q *Queries) SetNodeLoad(ctx context.Context, arg SetNodeLoadParams) error {
 	_, err := q.db.Exec(ctx, setNodeLoad, arg.ID, arg.Load)
 	return err
+}
+
+const setPlanNodeEntries = `-- name: SetPlanNodeEntries :execrows
+UPDATE plan_nodes SET entry_ids = $3::bigint[] WHERE plan_id = $1 AND node_id = $2
+`
+
+type SetPlanNodeEntriesParams struct {
+	PlanID   int64
+	NodeID   int64
+	EntryIds []int64
+}
+
+func (q *Queries) SetPlanNodeEntries(ctx context.Context, arg SetPlanNodeEntriesParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setPlanNodeEntries, arg.PlanID, arg.NodeID, arg.EntryIds)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const templateVersionForUpdate = `-- name: TemplateVersionForUpdate :one

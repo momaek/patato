@@ -93,7 +93,7 @@ func (s *Server) machineViews(c *gin.Context, only string) ([]machineView, error
 		out = append(out, machineView{
 			Host: m.Host, Status: machineStatus(m, now), Connected: connected[m.ID], Hostname: m.Hostname,
 			AgentVersion: m.AgentVersion, Kernel: m.Kernel, EnrolledAt: m.EnrolledAt, LastSeenAt: m.LastSeenAt,
-			Nodes: nonNilRefs(byHost[m.Host]), Version: m.Version, Network: netv,
+			Nodes: nonNil(byHost[m.Host]), Version: m.Version, Network: netv,
 		})
 	}
 	for host, refs := range byHost {

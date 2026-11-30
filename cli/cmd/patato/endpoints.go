@@ -7,37 +7,38 @@ import (
 
 // CLI 用到的接口。路径与 api/openapi.yaml 一致，endpoints_test.go 检查每一条都在契约里。
 const (
-	epMe            = "/api/v1/auth/me"
-	epLogout        = "/api/v1/auth/logout"
-	epGrants        = "/api/v1/auth/cli/grants"
-	epGrantToken    = "/api/v1/auth/cli/grants/{id}:token"
-	epStatus        = "/api/v1/status"
-	epEvents        = "/api/v1/events"
-	epAudit         = "/api/v1/audit"
-	epUsage         = "/api/v1/stats/usage"
-	epTemplates     = "/api/v1/templates"
-	epTemplate      = "/api/v1/templates/{id}"
-	epNodes         = "/api/v1/nodes"
-	epNode          = "/api/v1/nodes/{id}"
-	epNodeInstall   = "/api/v1/nodes/{id}/install-cmd"
-	epNodeProvision = "/api/v1/nodes:provision"
-	epNodeAttach    = "/api/v1/nodes/{id}:attach"
-	epNodeDetach    = "/api/v1/nodes/{id}:detach"
-	epNodeRotate    = "/api/v1/nodes/{id}:rotate-key"
-	epMachines      = "/api/v1/machines"
-	epMachine       = "/api/v1/machines/{id}"
-	epMachineCmd    = "/api/v1/machines/{id}/install-cmd"
-	epMachineRevoke = "/api/v1/machines/{id}:revoke"
-	epPlans         = "/api/v1/plans"
-	epPlan          = "/api/v1/plans/{id}"
-	epUsers         = "/api/v1/users"
-	epUser          = "/api/v1/users/{id}"
-	epUserTraffic   = "/api/v1/users/{id}:reset-traffic"
-	epUserToken     = "/api/v1/users/{id}:reset-token"
-	epChange        = "/api/v1/changes/{id}"
-	epChangeApply   = "/api/v1/changes/{id}:apply"
-	epApprovals     = "/api/v1/approvals"
-	epApproval      = "/api/v1/approvals/{id}"
+	epMe             = "/api/v1/auth/me"
+	epLogout         = "/api/v1/auth/logout"
+	epGrants         = "/api/v1/auth/cli/grants"
+	epGrantToken     = "/api/v1/auth/cli/grants/{id}:token"
+	epStatus         = "/api/v1/status"
+	epEvents         = "/api/v1/events"
+	epAudit          = "/api/v1/audit"
+	epUsage          = "/api/v1/stats/usage"
+	epTemplates      = "/api/v1/templates"
+	epTemplate       = "/api/v1/templates/{id}"
+	epNodes          = "/api/v1/nodes"
+	epNode           = "/api/v1/nodes/{id}"
+	epNodeInstall    = "/api/v1/nodes/{id}/install-cmd"
+	epNodeProvision  = "/api/v1/nodes:provision"
+	epNodeAttach     = "/api/v1/nodes/{id}:attach"
+	epNodeDetach     = "/api/v1/nodes/{id}:detach"
+	epNodeSetEntries = "/api/v1/nodes/{id}:set-entries"
+	epNodeRotate     = "/api/v1/nodes/{id}:rotate-key"
+	epMachines       = "/api/v1/machines"
+	epMachine        = "/api/v1/machines/{id}"
+	epMachineCmd     = "/api/v1/machines/{id}/install-cmd"
+	epMachineRevoke  = "/api/v1/machines/{id}:revoke"
+	epPlans          = "/api/v1/plans"
+	epPlan           = "/api/v1/plans/{id}"
+	epUsers          = "/api/v1/users"
+	epUser           = "/api/v1/users/{id}"
+	epUserTraffic    = "/api/v1/users/{id}:reset-traffic"
+	epUserToken      = "/api/v1/users/{id}:reset-token"
+	epChange         = "/api/v1/changes/{id}"
+	epChangeApply    = "/api/v1/changes/{id}:apply"
+	epApprovals      = "/api/v1/approvals"
+	epApproval       = "/api/v1/approvals/{id}"
 
 	epAuditExport      = "/api/v1/audit/export"
 	epPlanRevisions    = "/api/v1/plans/{id}/revisions"
@@ -74,7 +75,7 @@ var usedEndpoints = []string{
 	"GET " + epStatus, "GET " + epEvents, "GET " + epAudit, "GET " + epUsage,
 	"GET " + epTemplates, "GET " + epTemplate, "POST " + epTemplates, "PATCH " + epTemplate,
 	"GET " + epNodes, "GET " + epNode, "GET " + epNodeInstall, "POST " + epNodeProvision, "PATCH " + epNode,
-	"POST " + epNodeAttach, "POST " + epNodeDetach, "POST " + epNodeRotate, "DELETE " + epNode,
+	"POST " + epNodeAttach, "POST " + epNodeDetach, "POST " + epNodeSetEntries, "POST " + epNodeRotate, "DELETE " + epNode,
 	"GET " + epMachines, "GET " + epMachine, "GET " + epMachineCmd, "POST " + epMachineRevoke,
 	"GET " + epPlans, "GET " + epPlan, "POST " + epPlans, "PATCH " + epPlan, "DELETE " + epPlan,
 	"GET " + epRuleProfiles, "GET " + epRuleProfile, "GET " + epRulePresets, "POST " + epRuleProfiles, "PATCH " + epRuleProfile,
@@ -99,6 +100,14 @@ type ref struct {
 	ID   int64  `json:"id"`
 	Code string `json:"code"`
 	Name string `json:"name"`
+}
+
+// nodePlan 是节点挂的套餐；Entries 为 nil 表示下发全部入口。
+type nodePlan struct {
+	ID      int64   `json:"id"`
+	Code    string  `json:"code"`
+	Name    string  `json:"name"`
+	Entries []int64 `json:"entries"`
 }
 
 type list[T any] struct {
@@ -181,7 +190,7 @@ type node struct {
 	InSubscription  bool            `json:"in_subscription"`
 	Rate            float64         `json:"rate"`
 	Tags            []string        `json:"tags"`
-	Plans           []ref           `json:"plans"`
+	Plans           []nodePlan      `json:"plans"`
 	OnlineUsers     int             `json:"online_users"`
 	TodayBytes      int64           `json:"today_bytes"`
 	LastHeartbeatAt *time.Time      `json:"last_heartbeat_at"`

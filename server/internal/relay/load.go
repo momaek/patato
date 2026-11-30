@@ -47,3 +47,21 @@ func GroupEntries(entries []db.NodeEntry) map[int64][]db.NodeEntry {
 	}
 	return out
 }
+
+// SelectEntries 按套餐选定的入口过滤：selected 里有的节点只保留选中的入口，过滤后为空时仍保留一个空列表，
+// 表示这个节点一个入口都不下发（和「节点没有登记入口、用节点自己的地址」区分开）。selected 里没有的节点保留全部入口。
+func SelectEntries(grouped map[int64][]db.NodeEntry, selected map[int64][]int64) map[int64][]db.NodeEntry {
+	for nodeID, ids := range selected {
+		keep := []db.NodeEntry{}
+		for _, e := range grouped[nodeID] {
+			for _, id := range ids {
+				if e.ID == id {
+					keep = append(keep, e)
+					break
+				}
+			}
+		}
+		grouped[nodeID] = keep
+	}
+	return grouped
+}
