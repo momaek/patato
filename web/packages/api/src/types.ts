@@ -143,9 +143,30 @@ export interface Plan {
   rule_profile: string | null
   user_count: number
   node_count: number
-  nodes?: Ref[]
+  /** 只在详情里返回 */
+  nodes?: PlanNode[]
   version: number
   updated_at: string
+}
+
+/** 套餐挂的节点和这个套餐下发它的入口 */
+export interface PlanNode extends Ref {
+  /** true：下发全部入口（以后新加的也下发）；false：只下发 entries 里选定的，为空表示一个都不下发 */
+  all_entries: boolean
+  entries: PlanEntry[]
+}
+
+/** 订阅里的一个入口；id 为 0 是节点没有登记入口时用节点自己的地址 */
+export interface PlanEntry {
+  id: number
+  kind: 'direct' | 'custom' | 'relay'
+  name: string
+  route: Ref | null
+  host: string
+  port: number
+  enabled: boolean
+  available: boolean
+  reason?: string
 }
 
 // ---- 分流规则 ------------------------------------------------------------

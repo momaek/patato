@@ -2,13 +2,13 @@
 import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useQuery } from '@tanstack/vue-query'
-import { api, errorText, fmt, type ApprovalItem, type List, type Node, type Plan, type PlanRevision, type RuleProfile } from '@patato/api'
+import { api, errorText, fmt, type ApprovalItem, type List, type Node, type Plan, type PlanEntry, type PlanRevision, type RuleProfile } from '@patato/api'
 import { Badge, Button, Card, Empty, Field, LoadState, Section, StatusDot } from '@patato/ui'
 import ChangeDialog from '../components/ChangeDialog.vue'
 import PageHeader from '../components/PageHeader.vue'
 import Table from '../components/Table.vue'
 import { cents, periodKeys, type ChangeRequest } from '../lib/change'
-import { periods, priceText, resetMethods } from '../lib/labels'
+import { entryKinds, entryTone, periods, priceText, resetMethods } from '../lib/labels'
 
 const route = useRoute()
 const router = useRouter()
@@ -26,6 +26,8 @@ const pending = useQuery({ queryKey: ['approvals', 'pending'], queryFn: () => ap
 const nodeState = (id: number) => nodes.data.value?.items.find((n) => n.id === id)?.state ?? 'pending'
 const ruleProfiles = useQuery({ queryKey: ['rule-profiles'], queryFn: () => api.get<List<RuleProfile>>('/api/v1/rule-profiles') })
 const ruleName = (code: string | null) => (code ? (ruleProfiles.data.value?.items.find((r) => r.code === code)?.name ?? code) : '内置规则')
+// 入口名是「节点名 · 后缀」，节点名已经在上一行，这里只显示后缀；没有后缀的是节点自己的地址
+const entryLabel = (node: string, e: PlanEntry) => (e.name.startsWith(node + ' · ') ? e.name.slice(node.length + 3) : e.name === node ? '节点地址' : e.name)
 const totalUsers = computed(() => plans.value.reduce((s, p) => s + p.user_count, 0))
 
 function price(p: Plan) {
@@ -158,11 +160,23 @@ const pendingFor = (p: Plan) => (pending.data.value?.items ?? []).filter((a) => 
             </template>
           </dl>
         </Section>
-        <Section title="挂载的节点">
+        <Section title="挂载的节点" meta="订阅里每个启用、可用的入口一条">
           <ul class="flex flex-col divide-y divide-line-soft">
-            <li v-for="n in detail.data.value.nodes ?? []" :key="n.id" class="flex items-center justify-between py-2">
-              <RouterLink :to="{ name: 'node', params: { id: n.code } }">{{ n.name }}</RouterLink>
-              <StatusDot :state="nodeState(n.id)" />
+            <li v-for="n in detail.data.value.nodes ?? []" :key="n.id" class="flex flex-col gap-1.5 py-2.5">
+              <div class="flex items-center justify-between gap-2">
+                <RouterLink :to="{ name: 'node', params: { id: n.code } }">{{ n.name }}</RouterLink>
+                <StatusDot :state="nodeState(n.id)" />
+              </div>
+              <p v-if="!n.all_entries && n.entries.length === 0" class="text-[13px] text-bad">选定的入口都已删除，这个套餐不下发这个节点。到节点页重新选入口或卸载。</p>
+              <ul v-else class="flex flex-col gap-1 text-[13px]">
+                <li v-for="e in n.entries" :key="e.id || 'implicit'" class="flex flex-wrap items-center gap-x-2 gap-y-0.5" :title="e.enabled && !e.available ? e.reason : undefined">
+                  <span :class="e.enabled ? '' : 'text-muted line-through'">{{ entryLabel(n.name, e) }}</span>
+                  <Badge>{{ entryKinds[e.kind] }}</Badge>
+                  <Badge v-if="!e.enabled || !e.available" :tone="entryTone(e)">{{ !e.enabled ? '停用' : '不可用' }}</Badge>
+                  <span class="ml-auto font-mono text-muted">{{ e.host }}:{{ e.port }}</span>
+                </li>
+                <li v-if="!n.all_entries" class="text-muted">只下发选定的入口，节点新加的入口不会自动出现</li>
+              </ul>
             </li>
             <li v-if="!detail.data.value.nodes?.length" class="py-2 text-muted">没有节点，这个套餐的用户订阅里是空的。</li>
           </ul>
