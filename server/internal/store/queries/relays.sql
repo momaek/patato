@@ -107,10 +107,10 @@ DELETE FROM node_entries WHERE id = $1;
 SELECT version FROM node_entries WHERE id = $1 FOR UPDATE;
 
 -- name: CountUsersOfEntries :one
--- 入口所在节点挂的套餐里的用户数，用于计算风险等级。
+-- 订阅里看得到这些入口的用户数（入口所在节点挂的套餐，且套餐下发全部入口或选了它），用于计算风险等级。
 SELECT count(DISTINCT u.id) FROM users u
 JOIN plan_nodes pn ON pn.plan_id = u.plan_id
-JOIN node_entries e ON e.node_id = pn.node_id
+JOIN node_entries e ON e.node_id = pn.node_id AND (pn.entry_ids IS NULL OR e.id = ANY(pn.entry_ids))
 WHERE e.id = ANY(sqlc.arg(entry_ids)::bigint[]);
 
 -- name: CountUsersOfNodes :one

@@ -78,6 +78,11 @@ export interface NodeRuntime {
   applied_at: string
 }
 
+/** 节点挂的套餐。entries 为 null 表示下发全部入口；空数组表示选定的入口都已删除、不下发。 */
+export interface NodePlan extends Ref {
+  entries: number[] | null
+}
+
 export interface Node {
   id: number
   code: string
@@ -93,7 +98,7 @@ export interface Node {
   in_subscription: boolean
   rate: number
   tags: string[]
-  plans: Ref[]
+  plans: NodePlan[]
   online_users: number
   today_bytes: number
   last_heartbeat_at: string | null

@@ -221,16 +221,21 @@ func ServersFor(ctx context.Context, q *db.Queries, u db.User) ([]Server, error)
 	if u.PlanID == nil {
 		return nil, nil
 	}
-	nodes, err := q.ListPlanNodes(ctx, *u.PlanID)
+	rows, err := q.ListPlanNodesWithEntries(ctx, *u.PlanID)
 	if err != nil {
 		return nil, err
 	}
-	if len(nodes) == 0 {
+	if len(rows) == 0 {
 		return nil, nil
 	}
-	ids := make([]int64, len(nodes))
-	for i, n := range nodes {
-		ids[i] = n.ID
+	nodes := make([]db.Node, len(rows))
+	ids := make([]int64, len(rows))
+	selected := map[int64][]int64{}
+	for i, r := range rows {
+		nodes[i], ids[i] = r.Node, r.Node.ID
+		if r.EntryIds != nil {
+			selected[r.Node.ID] = r.EntryIds
+		}
 	}
 	entries, err := q.ListEntriesOfNodes(ctx, ids)
 	if err != nil {
@@ -240,18 +245,24 @@ func ServersFor(ctx context.Context, q *db.Queries, u db.User) ([]Server, error)
 	if err != nil {
 		return nil, err
 	}
-	return expand(nodes, relay.GroupEntries(entries), w, u.Uuid), nil
+	return expand(nodes, relay.SelectEntries(relay.GroupEntries(entries), selected), w, u.Uuid), nil
 }
 
 // expand 把节点展开成入口。顺序：节点按套餐里的顺序，同一节点的入口按入口排序。
+// entries 里有、但列表为空的节点（套餐只下发选定入口，而选定的都不在了）不下发；
+// entries 里没有的节点还没有登记入口，用节点自己的地址。
 func expand(nodes []db.Node, entries map[int64][]db.NodeEntry, w *relay.World, uuid string) []Server {
 	var available, fallback []Server
 	for _, n := range nodes {
 		if n.State == "pending" {
 			continue
 		}
+		es, listed := entries[n.ID]
+		if listed && len(es) == 0 {
+			continue
+		}
 		s := proto.Parse(n.Settings)
-		eps := w.Endpoints(n, entries[n.ID])
+		eps := w.Endpoints(n, es)
 		relay.SortEndpoints(eps)
 		for _, ep := range eps {
 			srv := Server{

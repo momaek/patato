@@ -1064,7 +1064,12 @@ func (o *EntryAdd) Plan(ctx context.Context, q *db.Queries, raw json.RawMessage)
 	if p.Sort != nil {
 		pe.Sort = *p.Sort
 	}
-	users, err := q.CountUsersOfNode(ctx, n.ID)
+	// 只下发选定入口的套餐看不到新入口
+	users, err := q.CountUsersSeeingNewEntries(ctx, []int64{n.ID})
+	if err != nil {
+		return nil, err
+	}
+	selective, err := q.ListPlansWithEntrySelection(ctx, []int64{n.ID})
 	if err != nil {
 		return nil, err
 	}
@@ -1094,6 +1099,9 @@ func (o *EntryAdd) Plan(ctx context.Context, q *db.Queries, raw json.RawMessage)
 		first = fmt.Sprintf("%s:%d", firstNonEmpty(pe.Address, r.EntryAddress, f.Machine), port)
 	}
 	steps = append(steps, fmt.Sprintf("新增入口「%s」%s，%d 名用户的订阅里多一条", name, first, users))
+	if len(selective) > 0 {
+		steps = append(steps, fmt.Sprintf("%s只下发选定的入口，不会出现新入口；需要时在节点的所属套餐里修改", planNames(selective)))
+	}
 	return &change.Draft{
 		Summary:  fmt.Sprintf("给 %s 加入口「%s」", n.Name, name),
 		Steps:    steps,
@@ -1267,11 +1275,19 @@ func (o *RouteApply) Plan(ctx context.Context, q *db.Queries, raw json.RawMessag
 	if len(skipped) > 0 {
 		steps = append(steps, fmt.Sprintf("跳过已经有这条线路入口的节点：%s", strings.Join(skipped, "、")))
 	}
-	users, err := q.CountUsersOfNodes(ctx, ids)
+	// 只下发选定入口的套餐看不到新入口
+	users, err := q.CountUsersSeeingNewEntries(ctx, ids)
 	if err != nil {
 		return nil, err
 	}
 	steps = append(steps, fmt.Sprintf("各跳的 patato-node 收到推送后应用转发，全部生效后 %d 名用户的订阅里多出 %d 个入口", users, len(res.Entries)))
+	selective, err := q.ListPlansWithEntrySelection(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	if len(selective) > 0 {
+		steps = append(steps, fmt.Sprintf("%s只下发选定的入口，不会出现这些新入口；需要时在节点的所属套餐里修改", planNames(selective)))
+	}
 	return &change.Draft{
 		Summary:  fmt.Sprintf("让 %d 个节点经过线路 %s", len(res.Entries), r.Name),
 		Steps:    steps,
@@ -1348,7 +1364,7 @@ func (o *EntrySetEnabled) Plan(ctx context.Context, q *db.Queries, raw json.RawM
 		return nil, err
 	}
 	name := relay.EntryName(n, e, routes)
-	users, err := q.CountUsersOfNode(ctx, n.ID)
+	users, err := q.CountUsersOfEntries(ctx, []int64{e.ID})
 	if err != nil {
 		return nil, err
 	}
@@ -1428,11 +1444,15 @@ func (o *EntryDelete) Plan(ctx context.Context, q *db.Queries, raw json.RawMessa
 	if err != nil {
 		return nil, err
 	}
-	users, err := q.CountUsersOfNode(ctx, n.ID)
+	users, err := q.CountUsersOfEntries(ctx, []int64{e.ID})
 	if err != nil {
 		return nil, err
 	}
 	mirrors, err := q.ListEntryMirrors(ctx, e.ID)
+	if err != nil {
+		return nil, err
+	}
+	selecting, err := q.ListPlansSelectingEntry(ctx, e.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -1447,6 +1467,22 @@ func (o *EntryDelete) Plan(ctx context.Context, q *db.Queries, raw json.RawMessa
 	}
 	if e.Enabled {
 		steps = append(steps, fmt.Sprintf("%d 名用户的订阅里少一条", users))
+	}
+	var emptied, shrunk []db.ListPlansSelectingEntryRow
+	for _, pl := range selecting {
+		if pl.LeftCount <= 0 {
+			emptied = append(emptied, pl)
+		} else {
+			shrunk = append(shrunk, pl)
+		}
+	}
+	if len(shrunk) > 0 {
+		steps = append(steps, fmt.Sprintf("从%s选定的入口里去掉它", selectingNames(shrunk)))
+	}
+	if len(emptied) > 0 {
+		// 选定的入口删光后不下发，不会退回成全部入口
+		steps = append(steps, fmt.Sprintf("%s只选了这个入口：删除后这些套餐的订阅里不再有 %s；节点仍挂在套餐上，可以重新选入口或卸载",
+			selectingNames(emptied), n.Name))
 	}
 	return &change.Draft{
 		Summary: fmt.Sprintf("删除 %s 的入口「%s」", n.Name, name),
@@ -1469,6 +1505,15 @@ func (o *EntryDelete) Apply(ctx context.Context, q *db.Queries, raw json.RawMess
 	e, err := findEntry(ctx, q, n, p.Entry)
 	if err != nil {
 		return nil, err
+	}
+	plans, err := q.RemoveEntryFromPlans(ctx, e.ID)
+	if err != nil {
+		return nil, err
+	}
+	for _, pid := range plans {
+		if err := q.BumpPlanVersion(ctx, pid); err != nil {
+			return nil, err
+		}
 	}
 	if err := q.DeleteEntry(ctx, e.ID); err != nil {
 		return nil, err

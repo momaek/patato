@@ -96,6 +96,15 @@ type ref struct {
 	Name string `json:"name"`
 }
 
+// nodePlanRef 是节点挂的一个套餐。Entries 是这个套餐下发的入口 ID：null 表示全部入口，
+// 空数组表示选定的入口都已删除、一个都不下发。
+type nodePlanRef struct {
+	ID      int64   `json:"id"`
+	Code    string  `json:"code"`
+	Name    string  `json:"name"`
+	Entries []int64 `json:"entries"`
+}
+
 type nodeView struct {
 	ID              int64           `json:"id"`
 	Code            string          `json:"code"`
@@ -111,7 +120,7 @@ type nodeView struct {
 	InSubscription  bool            `json:"in_subscription"`
 	Rate            float64         `json:"rate"`
 	Tags            []string        `json:"tags"`
-	Plans           []ref           `json:"plans"`
+	Plans           []nodePlanRef   `json:"plans"`
 	OnlineUsers     int32           `json:"online_users"`
 	TodayBytes      int64           `json:"today_bytes"`
 	LastHeartbeatAt *time.Time      `json:"last_heartbeat_at"`
@@ -159,9 +168,9 @@ func (s *Server) nodeViews(c *gin.Context, nodes []db.Node, detail bool) ([]node
 	if err != nil {
 		return nil, err
 	}
-	plansByNode := map[int64][]ref{}
+	plansByNode := map[int64][]nodePlanRef{}
 	for _, p := range pairs {
-		plansByNode[p.NodeID] = append(plansByNode[p.NodeID], ref{ID: p.PlanID, Code: p.PlanCode, Name: p.PlanName})
+		plansByNode[p.NodeID] = append(plansByNode[p.NodeID], nodePlanRef{ID: p.PlanID, Code: p.PlanCode, Name: p.PlanName, Entries: p.EntryIds})
 	}
 	online := map[int64]int32{}
 	if rows, err := s.d.Store.CountOnlineUsersByNode(c, time.Now().Add(-s.d.Cfg.Node.DeviceTTL.D())); err == nil {
@@ -180,7 +189,7 @@ func (s *Server) nodeViews(c *gin.Context, nodes []db.Node, detail bool) ([]node
 		v := nodeView{
 			ID: n.ID, Code: n.Code, Name: n.Name, Region: n.Region, Host: n.Host, Address: n.Address, Protocol: n.Protocol, Backend: n.Backend,
 			Port: n.Port, ServerPort: n.ServerPort, State: n.State, InSubscription: n.State != "pending", Rate: n.Rate, Tags: n.Tags,
-			Plans: nonNilRefs(plansByNode[n.ID]), OnlineUsers: online[n.ID], TodayBytes: today[n.ID],
+			Plans: nonNil(plansByNode[n.ID]), OnlineUsers: online[n.ID], TodayBytes: today[n.ID],
 			LastHeartbeatAt: n.LastHeartbeatAt, LastPushAt: n.LastPushAt, LegacyToken: n.AllowLegacyToken, MonthlyCost: n.MonthlyCost,
 			Version: n.Version, CreatedAt: n.CreatedAt, Runtime: n.Runtime,
 		}
@@ -193,9 +202,9 @@ func (s *Server) nodeViews(c *gin.Context, nodes []db.Node, detail bool) ([]node
 	return out, nil
 }
 
-func nonNilRefs(r []ref) []ref {
+func nonNil[T any](r []T) []T {
 	if r == nil {
-		return []ref{}
+		return []T{}
 	}
 	return r
 }

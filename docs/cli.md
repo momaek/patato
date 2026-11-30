@@ -28,7 +28,7 @@ Windows 从 [Release](https://github.com/momaek/patato/releases) 下载 `patato-
 
 ```
 patato status
-patato node list | show | provision | update | attach | detach | rotate-key | delete | install-cmd | destinations
+patato node list | show | provision | update | attach | detach | set-entries | rotate-key | delete | install-cmd | destinations
 patato machine list | show | install-cmd | revoke | set
 patato route list | show | create | update | delete | apply | traffic | discover      （中转线路）
 patato node entry list | add | enable | disable | delete | adopt                     （节点入口）

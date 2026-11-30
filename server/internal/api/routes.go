@@ -106,6 +106,7 @@ func (s *Server) routes() []route {
 		{"PATCH", "/api/v1/nodes/{id}", accessAdmin, "normal", "node.update", "修改节点", s.mutate("node.update", pathRef("node"))},
 		{"POST", "/api/v1/nodes/{id}:attach", accessAdmin, "normal", "node.attach", "把节点挂到套餐", s.mutate("node.attach", pathRef("node"))},
 		{"POST", "/api/v1/nodes/{id}:detach", accessAdmin, "normal", "node.detach", "把节点从套餐卸载", s.mutate("node.detach", pathRef("node"))},
+		{"POST", "/api/v1/nodes/{id}:set-entries", accessAdmin, "normal", "node.set_entries", "修改套餐下发节点的哪些入口", s.mutate("node.set_entries", pathRef("node"))},
 		{"POST", "/api/v1/nodes/{id}:rotate-key", accessAdmin, "normal", "node.rotate_key", "轮换节点密钥", s.mutate("node.rotate_key", pathRef("node"))},
 		{"DELETE", "/api/v1/nodes/{id}", accessAdmin, "sensitive", "node.delete", "删除节点", s.mutate("node.delete", pathRef("node"))},
 
