@@ -16,7 +16,7 @@ import (
 	"github.com/momaek/patato/server/internal/store/db"
 )
 
-// 中转线路的写操作。风险等级见 docs/relay.md「风险等级」：
+// 中转线路的写操作。风险等级以各操作的 Risk() 和 Escalate 为准（server/internal/api/policy_test.go 检查）：
 //
 //	设置机器网络属性            常规；改已在使用的对外地址会改变订阅，升为敏感
 //	建线路、改线路名称          常规

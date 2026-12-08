@@ -8,7 +8,8 @@
     "dev:admin": "pnpm --filter @patato/admin dev",
     "dev:portal": "pnpm --filter @patato/portal dev",
     "build": "pnpm -r --filter ./admin --filter ./portal build",
-    "typecheck": "pnpm -r typecheck"
+    "typecheck": "pnpm -r typecheck",
+    "lint": "node scripts/lint-conventions.mjs"
   },
   "devDependencies": {
     "openapi-typescript": "7.4.4",

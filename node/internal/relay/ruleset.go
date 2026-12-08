@@ -51,7 +51,7 @@ type Ruleset struct {
 func counterUp(id int64) string   { return "f" + strconv.FormatInt(id, 10) + "_up" }
 func counterDown(id int64) string { return "f" + strconv.FormatInt(id, 10) + "_down" }
 
-// Mark 是转发在 conntrack 上的标记，即转发 ID。机器上其他程序也在用 ct mark 时需要约定取值范围（见 docs/relay.md 待定）。
+// Mark 是转发在 conntrack 上的标记，即转发 ID。未避让机器上其他使用 ct mark 的程序，取值范围待定。
 func Mark(id int64) uint32 { return uint32(id) }
 
 // Build 按完整转发列表生成规则集。每条转发：
