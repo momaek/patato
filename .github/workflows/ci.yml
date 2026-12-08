@@ -22,9 +22,14 @@ jobs:
       PATATO_TEST_DATABASE_URL: postgres://patato:patato@localhost:5432/patato?sslmode=disable
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      - name: Go changes come with tests
+        if: github.event_name == 'pull_request'
+        run: scripts/check-tests-touched.sh origin/${{ github.base_ref }}
       - name: Lint
         run: make lint
       - name: Generated code is up to date
@@ -58,6 +63,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: API types are up to date with the contract
         run: pnpm gen:api && git diff --exit-code packages/api/src/schema.d.ts
+      - name: Frontend conventions
+        run: pnpm lint
       - name: Typecheck
         run: pnpm typecheck
       - name: Build
@@ -75,6 +82,6 @@ jobs:
         run: docker build -f server/Dockerfile -t patato-server:ci .
       - name: Deploy files are valid
         run: |
-          bash -n deploy/install.sh && sh -n scripts/install-cli.sh && bash -n scripts/release.sh
-          shellcheck deploy/install.sh scripts/install-cli.sh scripts/release.sh
+          bash -n deploy/install.sh && sh -n scripts/install-cli.sh && bash -n scripts/release.sh && sh -n scripts/check-tests-touched.sh
+          shellcheck deploy/install.sh scripts/install-cli.sh scripts/release.sh scripts/check-tests-touched.sh
           cd deploy && docker compose -f docker-compose.yaml -f docker-compose.build.yaml config -q

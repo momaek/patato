@@ -1,7 +1,7 @@
 -- +goose Up
 
 -- 入口组：线路的第一跳可以由多台机器共同承担，它们共用一个对外域名（entry_address），
--- 域名解析到哪台都能连上。设计见 docs/relay.md「入口组」。
+-- 域名解析到哪台都能连上。代码见 server/internal/ops/relay_group.go。
 
 -- entry_peers：与第一跳（hops[1]）一起承担入口的其他机器，machines.id 列表，不能与 hops 重叠。
 -- entry_address：线路给客户端的入口地址；非空时订阅里经这条线路的入口用它（入口自己覆盖的地址优先）。

@@ -633,7 +633,7 @@ paths:
         '200': {description: 预演结果或已执行的变更计划, content: {application/json: {schema: {$ref: '#/components/schemas/ChangePlan'}}}}
         '202': {description: 敏感操作，已生成审批, content: {application/json: {schema: {$ref: '#/components/schemas/ChangePlan'}}}}
         default: {description: 错误, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
-  # ---- 中转线路（docs/relay.md）----------------------------------------
+  # ---- 中转线路 --------------------------------------------------------
   /api/v1/machines/{id}/network:
     patch:
       operationId: patch_machines_id_network

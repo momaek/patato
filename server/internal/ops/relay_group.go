@@ -17,7 +17,8 @@ import (
 //
 // 线路的第一跳可以由多台机器共同承担：入口组成员（entry_peers）和第一跳共用一个对外域名（entry_address），
 // 域名解析到哪台都能连上。每个经过这条线路的入口，在每个成员上有一条镜像转发：与第一跳的转发对外端口相同、
-// 转到同一个下一跳。订阅里只有一条入口，地址是 entry_address。设计见 docs/relay.md「入口组」。
+// 转到同一个下一跳。订阅里只有一条入口，地址是 entry_address。Patato 不改 DNS：只解析域名判断它指向哪些成员，
+// 不知道指向时任一成员可用即可，不因为不知道而撤下入口。
 
 // resolvePeers 把入口组成员的机器名换成机器。成员不能与线路的跳重复；还没登记的机器在执行时登记（create 为 true）。
 func resolvePeers(ctx context.Context, q *db.Queries, names []string, hops []db.Machine, create bool) ([]db.Machine, error) {

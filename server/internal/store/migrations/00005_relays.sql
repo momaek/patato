@@ -1,7 +1,7 @@
 -- +goose Up
 
 -- 中转线路：线路（routes）是有序的中转机器列表，入口（node_entries）是节点的一个对外地址，
--- 转发（forwards）是入口在某一跳上的一条规则。设计见 docs/relay.md 与 docs/monitoring.md。
+-- 转发（forwards）是入口在某一跳上的一条规则。代码见 server/internal/relay。
 
 -- 机器的网络属性 ------------------------------------------------------------
 -- public_address：别的机器和客户端连它用的地址，空串表示用 tolato 上报的 IP；域名由服务端解析后下发。
